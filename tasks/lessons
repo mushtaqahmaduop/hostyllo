@@ -53,3 +53,35 @@
   a `tsx` transform failure at boot. The repo's SQL comments do not quote identifiers with
   backticks for exactly this reason. (Cost two restarts, the second because the edit went in
   without a typecheck behind it — typecheck after every edit, not after every batch.)
+
+## Session 20 — 2026-08-19
+- LESSON: **A health endpoint's cost is set by who polls it, and this one is measured.**
+  Booted locally against staging: `GET /api/v1/health` takes **880ms** — it probes Postgres in
+  Mumbai and Redis on every call — while `GET /desktop/v1/healthz`, which probes nothing, takes
+  **10.5ms**. An 84× gap. The desktop client polls its probe every 60s from ~50 installs, so
+  copying the existing health-check shape (the obvious move — it was right there and already
+  worked) would have spent ~50 database round-trips a minute answering "is the process up".
+  A liveness probe for one monitor and a liveness probe for a fleet are not the same endpoint,
+  and the difference does not show up until it is deployed.
+- LESSON: **A "does not touch X" assertion is worthless until you have seen it fail.**
+  `desktop-healthz.test.ts` spies on `pool.query`, `dbHealthCheck` and the Redis client and
+  asserts none are called. That assertion passes just as happily against a route that could
+  never call them, so it was verified by mutation: adding one `pool.query('SELECT 1')` to the
+  handler made it fail with the intended message, and the line was then reverted. A negative
+  assertion needs a mutant to prove it is wired to anything.
+- LESSON: **This suite skips itself without a database, so a green run can be nearly empty.**
+  `pnpm exec vitest run` reports "2 passed | 14 skipped — 11 passed, 110 skipped" with no
+  `DATABASE_URL`. That is documented behaviour, but it means a new test placed alongside the
+  others inherits the skip and proves nothing locally. `desktop-healthz.test.ts` deliberately
+  registers its router onto a bare Fastify instance instead of calling `buildApp()` (which
+  cannot load without env — `lib/crypto.ts` validates ENCRYPTION_KEY at import), so it is the
+  one file here that actually runs on a laptop with no backend.
+- LESSON: **`app.inject()` does not prove the route is registered in `app.ts`.**
+  The unit test registers the router directly, so it would pass identically if the
+  `app.register(desktopRoutes, ...)` line had never been added. Booting the real server and
+  curling the URL is what closes that gap — and it also confirmed the prefix is mounted where
+  intended (`/api/v1/desktop/healthz` → 404).
+- LESSON: **A backgrounded dev server outlives the shell that started it.** `tsx src/server.ts`
+  piped through `tee` reported "exited with code 0" while the node process kept listening on
+  3199 — still connected to the staging database. Check the port, not the wrapper's exit code,
+  and kill by `OwningProcess` before walking away.

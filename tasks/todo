@@ -4,6 +4,65 @@
 > paymentService, migration 001) is **all built** — see 09_BUILD_STATE_v15.md. Real remaining
 > Phase 1 backlog below, in priority order.
 
+## ★ SESSION 20 — DESKTOP CONTROL PLANE: THE FIRST ROUTE (2026-08-19)
+
+**Goal:** add `GET /desktop/v1/healthz` — the probe the offline Electron app polls to
+decide whether the control plane is reachable — touching no schema, no tenant data and
+no existing route.
+
+### Where this comes from
+The offline desktop product (`C:\HOSTIX-APP`, 50+ hostels) is gaining an optional online
+control plane. Its decisions D-1/D-7/D-8/D-9 are recorded in that repo
+(`docs/ENTERPRISE_UPGRADE_DECISIONS.md`, `docs/PHASE_2_INTEGRATION_SHAPE.md`); D-9 chose
+to host the desktop surface on THIS API rather than a second Railway service, because 50
+machines at a 60s poll is 0.83 req/s and a second service would duplicate env, secrets,
+deploy config and the error handler for nothing.
+
+### Scope note — this is new scope, and it is deliberately one route
+`CLAUDE.md` says ship Phase 1 to its DoD before Phase 2 scope. This is not SaaS Phase 2
+work; it is the desktop product's control plane, which the owner scoped and approved
+separately. Keeping it to a single unauthenticated, stateless route means it cannot
+affect Phase 1 correctness — no migration, no tenant query, no change to any existing
+handler. The endpoints that carry weight (`/devices/register`, `/entitlement`) are NOT in
+this session and need a migration first.
+
+### Constraints carried from D-9 (requirements, not preferences)
+- [x] `healthz` must **not** probe Postgres or Redis. `/api/v1/health` does both on every
+      call; pointing every install at that shape buys ~50 pointless DB round-trips a
+      minute forever. This route answers "is this process serving HTTP" and nothing else.
+- [x] `railway.toml`'s `healthcheckPath` stays `/api/v1/health` — that is Railway's deploy
+      gate, a different job, and must not be repointed at the desktop probe.
+- [x] Prefix is `/desktop/v1`, deliberately OUTSIDE `/api/v1`, so the desktop surface can
+      be versioned and deprecated independently of the SaaS API (D-1).
+- [ ] Device-token middleware with its own `aud` — deferred, nothing here authenticates.
+- [ ] Rate limit on `/devices/register` — deferred with that endpoint. `healthz` does no
+      work per request and is not rate limited; a limiter keyed on IP would also punish a
+      hostel running several machines behind one NAT.
+
+### Done this session
+- [x] `apps/api/src/routes/desktop.ts` — `GET /desktop/v1/healthz`.
+- [x] Registered in `app.ts` next to the sixteen `/api/v1` modules.
+- [x] `src/__tests__/desktop-healthz.test.ts` — builds a bare Fastify instance and
+      registers only this router, so it runs with **no DATABASE_URL, no Redis and no
+      ENCRYPTION_KEY**. That is the assertion, not a convenience: the whole point of the
+      route is that it touches neither backend, and a test that needed a DB could not
+      prove it. (Every other test file in this suite skips itself without a DB;
+      this one does not.)
+
+### Deliberately not done
+- No migration. `desktop_licenses` / `desktop_devices` (D-7) land with `/devices/register`.
+- `apiBase` remains unset on every desktop install, so nothing in the field calls this
+  yet. The desktop side performs zero network requests until that config value is set.
+
+### Lessons applied
+- *"Running the code found two defects that reading it did not"* — the route is exercised
+  through `app.inject()`, asking the endpoint for a response rather than the handler for a
+  return value.
+- *"A test that asserts a value is PRESENT does not assert it is VALID"* — the test asserts
+  the DB and Redis modules are never touched, not merely that a 200 came back.
+
+---
+
 ## ★ SESSION 19 — THE PAYMENTS LEDGER, THEN ROOMS (2026-08-07)
 
 **Goal:** rebuild Payments and Rooms against their `.dc.html` designs, the way Students was —

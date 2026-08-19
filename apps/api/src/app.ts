@@ -19,6 +19,7 @@ import { finesRoutes } from './routes/fines.js';
 import { usersRoutes } from './routes/users.js';
 import { settingsRoutes } from './routes/settings.js';
 import { auditLogRoutes } from './routes/audit-log.js';
+import { desktopRoutes } from './routes/desktop.js';
 import * as Sentry from '@sentry/node';
 import { dbHealthCheck } from './lib/db.js';
 import { redis } from './lib/redis.js';
@@ -81,6 +82,11 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.register(usersRoutes, { prefix: '/api/v1' });
   app.register(settingsRoutes, { prefix: '/api/v1' });
   app.register(auditLogRoutes, { prefix: '/api/v1' });
+
+  // The offline desktop product's control plane. Deliberately OUTSIDE /api/v1 so
+  // installs in the field can be versioned and deprecated independently of the
+  // SaaS API — see routes/desktop.ts.
+  app.register(desktopRoutes, { prefix: '/desktop/v1' });
 
   // Liveness check — 200 as long as the process is serving. It still probes db + redis and
   // reports their status in the body (for readiness/monitoring), but a transient backend blip
