@@ -61,6 +61,59 @@ this session and need a migration first.
 - *"A test that asserts a value is PRESENT does not assert it is VALID"* — the test asserts
   the DB and Redis modules are never touched, not merely that a 200 came back.
 
+
+### Session 20b — migration 015 + POST /desktop/v1/devices/register
+
+**Goal:** give a desktop install an identity — the two control-plane tables (D-7) and the
+endpoint where a machine acquires one (D-8).
+
+- [x] `packages/db/migrations/015_desktop_control_plane.sql` — `desktop_licenses` +
+      `desktop_devices`. Not tenant tables: the RLS policies admit only the privileged
+      connection or an explicit system context, with **no `hostel_id` arm**, so possessing an
+      `app.hostel_id` grants nothing. Both get ENABLE + FORCE so `verify-rls-ci.sql` passes.
+- [x] `apps/api/src/lib/desktop-key.ts` — key parsing ported from the desktop's
+      `renderer/src/utils.js`, plus fingerprinting and device-secret helpers.
+- [x] `apps/api/src/routes/desktop.ts` — `POST /devices/register`.
+- [x] `src/__tests__/desktop-key.test.ts` — 33 tests, no DB, pinned to fixtures minted by the
+      desktop's own builder with a TEST secret.
+- [x] `src/__tests__/desktop-register.test.ts` — 7 static schema-contract tests (always run) +
+      13 behaviour tests (skip without a local Postgres).
+
+**The v3 shared-key problem, and the design it forced.** A v3 key was a pure function of its
+expiry month, so every customer whose licence ended in the same month was issued the *identical*
+key string — dozens of hostels share twelve strings. So `max_devices` is **NULL (unlimited) for a
+v3 licence** and 1 for a v4 one. Capping v3 at one device would let whichever hostel registered
+first claim the key and lock out every other paying customer holding it. This is the single most
+important behaviour in the endpoint and it has its own test.
+
+**Deliberate choices worth not re-litigating**
+- The licence key is never stored — only `sha256(key)`. It is a credential: anyone holding it can
+  register a device.
+- The checksum is verified but is **not** a trust signal. Its secret ships inside `app.asar`, so
+  it filters typos and nothing more. Trust is the owner promoting a licence to `verified` (D-8).
+- A **suspended** licence still registers; only **revoked** is refused. A customer needs to be
+  told *why* their app is read-only, and that answer arrives in the entitlement.
+- Re-registering the same machine rotates the secret rather than adding a row — a reinstall or a
+  wiped profile must not need a support ticket.
+- Expiry is computed in **UTC**, so it does not vary with where the server runs. It comes out
+  later than the desktop's local-time answer east of Greenwich, which is the safe direction: the
+  server is never stricter than the customer's own app.
+- `DESKTOP_LEGACY_KEY_SECRET` is **not** in `validateEnv()`. An existing deploy that has never
+  heard of the desktop product must not fail to boot; the endpoint returns 503 until it is set.
+
+### NOT DONE — and this is the honest gap
+- [ ] **The SQL has never executed.** There is no Docker, no local Postgres and no `psql` on this
+      machine, and `globalSetup` refuses a non-local `DATABASE_URL` (correctly — it applies every
+      migration and seeds tenants). So the 13 behaviour tests have not run anywhere, and neither
+      has migration 015. The static schema-contract tests were mutation-checked (removing the
+      UNIQUE on `key_fingerprint`, and adding a `hostel_id` arm to a policy, each fail the suite),
+      but static checks cannot prove the SQL runs. **CI, or a local Postgres, is the real gate.**
+- [ ] Apply 015 to staging (`pnpm migrate` from `packages/db`), set `DESKTOP_LEGACY_KEY_SECRET`,
+      then run the behaviour tests against a local DB or exercise the endpoint on staging.
+- [ ] `POST /devices/token`, `GET /entitlement` — next, and they need the Ed25519 private key in
+      the Railway secret store (`ENTITLEMENT_SIGNING_JWK`).
+- [ ] Admin console. Nothing surfaces `verification = 'unverified'` yet, so licences will queue
+      up with nobody looking at them.
 ---
 
 ## ★ SESSION 19 — THE PAYMENTS LEDGER, THEN ROOMS (2026-08-07)

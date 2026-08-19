@@ -85,3 +85,19 @@
   piped through `tee` reported "exited with code 0" while the node process kept listening on
   3199 — still connected to the staging database. Check the port, not the wrapper's exit code,
   and kill by `OwningProcess` before walking away.
+- LESSON: **A schema-contract test is static, and static tests are vacuous until mutated.**
+  `desktop-register.test.ts` reads migration 015 and asserts the UNIQUE constraints behind its
+  two `ON CONFLICT` targets exist, plus that the control-plane policies carry no `hostel_id` arm.
+  Both were verified by breaking the migration and watching them fail — removing the UNIQUE, and
+  adding a tenant arm to a policy. Without that step a regex assertion over SQL proves only that
+  the file is non-empty.
+- LESSON: **Two implementations of one wire format need fixtures, not good intentions.**
+  `lib/desktop-key.ts` is a port of the desktop app's key parser, and there is no shared package
+  to depend on — different repo, no build step. The contract is pinned with keys minted by the
+  desktop's own builder, using a TEST secret so the production one (which ships inside app.asar)
+  stays out of this repository. Drift now fails a test instead of failing a customer.
+- LESSON: **The ESLint `require-with-tenant` rule matches any `.update(...)`, including crypto.**
+  `createHash('sha256').update(x)` inside `src/routes/**` is reported as an unwrapped DB query.
+  Silencing it with a disable would have put a "deliberate privileged query" justification next to
+  a line that touches no database; moving the hashing into `lib/` removed the cause instead. When
+  a lint exception would have to lie, the code is in the wrong place.
